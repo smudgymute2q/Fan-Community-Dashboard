@@ -545,35 +545,40 @@ export default function FanDashboard() {
     return fullHistory.filter((r) => r.date.startsWith(yearRange));
   }, [fullHistory, yearRange]);
 
-  const rangeStats = useMemo(() => {
-    if (history.length < 2) return null;
-    const first = history[0];
-    const last = history[history.length - 1];
-    const plats = Object.keys(artist.platforms);
-    const startTotal = plats.reduce((s, p) => s + (first[p] || 0), 0);
-    const endTotal = plats.reduce((s, p) => s + (last[p] || 0), 0);
-    // Net growth sums like-for-like monthly changes, so platforms first tracked
-    // inside the range aren't counted as growth (end − start can exceed it).
-    let net = 0;
-    let bestMonth = null;
-    let bestGain = -Infinity;
-    for (let i = 1; i < history.length; i++) {
-      const gain = monthChange(history[i - 1], history[i], plats).net;
-      net += gain;
-      if (gain > bestGain) { bestGain = gain; bestMonth = history[i].date; }
-    }
-    const pct = startTotal > 0 ? ((net / startTotal) * 100) : 0;
-    return { startTotal, endTotal, net, pct, bestMonth, bestGain };
-  }, [history, artist]);
-
-  const orderedPlats = PLAT_ORDER.filter((p) => artist.platforms[p] !== undefined);
-
   // The growth chart shows every platform ever tracked for this artist, so a
   // platform that stopped being tracked keeps its line up to its last month.
   const chartPlats = useMemo(
     () => PLAT_ORDER.filter((p) => fullHistory.some((row) => typeof row[p] === "number")),
     [fullHistory]
   );
+
+  const rangeStats = useMemo(() => {
+    if (history.length < 2) return null;
+    const first = history[0];
+    const last = history[history.length - 1];
+    // Start/end totals compare today's platforms so the arrow isn't dragged
+    // down by platforms that later stopped being tracked.
+    const plats = Object.keys(artist.platforms);
+    const startTotal = plats.reduce((s, p) => s + (first[p] || 0), 0);
+    const endTotal = plats.reduce((s, p) => s + (last[p] || 0), 0);
+    // Net growth and best month sum like-for-like monthly changes across every
+    // platform ever tracked, matching velocity: a platform counts only in months
+    // it was tracked in both, so starting or stopping tracking isn't growth/loss.
+    // The % is against everything tracked at the start of the range.
+    const allStart = chartPlats.reduce((s, p) => s + ((first[p] as number) || 0), 0);
+    let net = 0;
+    let bestMonth = null;
+    let bestGain = -Infinity;
+    for (let i = 1; i < history.length; i++) {
+      const gain = monthChange(history[i - 1], history[i], chartPlats).net;
+      net += gain;
+      if (gain > bestGain) { bestGain = gain; bestMonth = history[i].date; }
+    }
+    const pct = allStart > 0 ? ((net / allStart) * 100) : 0;
+    return { startTotal, endTotal, net, pct, bestMonth, bestGain };
+  }, [history, artist, chartPlats]);
+
+  const orderedPlats = PLAT_ORDER.filter((p) => artist.platforms[p] !== undefined);
 
   // Non-stacked line chart data: blank out each platform's leading zeros so its
   // line begins cleanly at launch instead of running along 0 then spiking up.
