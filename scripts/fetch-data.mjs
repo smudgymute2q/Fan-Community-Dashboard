@@ -163,10 +163,14 @@ function parseNetworkTab(rows) {
       if (key === "date") continue;
       platforms[key] = { value: val, delta: prev ? val - (prev[key] || 0) : 0 };
     }
+    // A platform that stopped being tracked this month keeps a 0-reach row
+    // with its loss, so the platform pills always add up to the total.
     if (prev) {
-      const sum = (row) => Object.entries(row).reduce((s, [k, v]) => (k === "date" ? s : s + v), 0);
-      totalDelta = sum(latest) - sum(prev);
+      for (const [key, val] of Object.entries(prev)) {
+        if (key !== "date" && !(key in latest)) platforms[key] = { value: 0, delta: -val };
+      }
     }
+    totalDelta = Object.values(platforms).reduce((s, p) => s + p.delta, 0);
   }
   const totalValue = Object.values(platforms).reduce((s, p) => s + p.value, 0);
   return { history, platforms, totals: { value: totalValue, delta: totalDelta } };
