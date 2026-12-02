@@ -568,26 +568,33 @@ export default function FanDashboard() {
 
   const orderedPlats = PLAT_ORDER.filter((p) => artist.platforms[p] !== undefined);
 
+  // The growth chart shows every platform ever tracked for this artist, so a
+  // platform that stopped being tracked keeps its line up to its last month.
+  const chartPlats = useMemo(
+    () => PLAT_ORDER.filter((p) => fullHistory.some((row) => typeof row[p] === "number")),
+    [fullHistory]
+  );
+
   // Non-stacked line chart data: blank out each platform's leading zeros so its
   // line begins cleanly at launch instead of running along 0 then spiking up.
   const chartHistory = useMemo(() => {
     const firstIdx: Record<string, number> = {};
-    orderedPlats.forEach((p) => { firstIdx[p] = history.findIndex((d) => ((d[p] as number) || 0) > 0); });
+    chartPlats.forEach((p) => { firstIdx[p] = history.findIndex((d) => ((d[p] as number) || 0) > 0); });
     return history.map((row, i) => {
       const next: any = { date: row.date };
-      orderedPlats.forEach((p) => { next[p] = firstIdx[p] === -1 || i < firstIdx[p] ? null : ((row[p] as number) || null); });
+      chartPlats.forEach((p) => { next[p] = firstIdx[p] === -1 || i < firstIdx[p] ? null : ((row[p] as number) || null); });
       return next;
     });
-  }, [history, orderedPlats]);
+  }, [history, chartPlats]);
 
-  const velocityData = useMemo(() => monthlyVelocity(fullHistory, orderedPlats), [fullHistory, orderedPlats]);
+  const velocityData = useMemo(() => monthlyVelocity(fullHistory, chartPlats), [fullHistory, chartPlats]);
 
   const yScale = useMemo(() => {
-    const active = orderedPlats.filter((p) => !hiddenPlats.has(p));
+    const active = chartPlats.filter((p) => !hiddenPlats.has(p));
     const maxVal = Math.max(1, ...history.map((d) => Math.max(0, ...active.map((p) => (d[p] as number) || 0))));
     const ticks = niceTicks(maxVal);
     return { ticks, max: ticks[ticks.length - 1] };
-  }, [orderedPlats, hiddenPlats, artist, history]);
+  }, [chartPlats, hiddenPlats, artist, history]);
 
   // Axis-label widths are measured against the Satoshi web font. Until it
   // loads, measureText falls back to a narrower system font and under-reserves
@@ -603,9 +610,9 @@ export default function FanDashboard() {
   // across all platforms so the width stays stable across range/platform
   // toggles rather than jittering with the current view.
   const growthAxisWidth = useMemo(() => {
-    const maxVal = Math.max(1, ...fullHistory.map((d) => Math.max(0, ...orderedPlats.map((p) => (d[p] as number) || 0))));
+    const maxVal = Math.max(1, ...fullHistory.map((d) => Math.max(0, ...chartPlats.map((p) => (d[p] as number) || 0))));
     return axisWidthFor(niceTicks(maxVal));
-  }, [fullHistory, orderedPlats, fontsReady]);
+  }, [fullHistory, chartPlats, fontsReady]);
   // Signed "nice" scale for the velocity bars. Recharts' default auto-domain
   // rounds the max up to a nice number that can leave large headroom (e.g. a
   // ~4.2K max ballooning to a 6K axis). This ceils/floors to the nearest step
@@ -761,7 +768,7 @@ export default function FanDashboard() {
     const next = new Set(hiddenPlats);
     if (next.has(p)) { next.delete(p); }
     else {
-      const visibleCount = orderedPlats.filter((x) => !next.has(x)).length;
+      const visibleCount = chartPlats.filter((x) => !next.has(x)).length;
       if (visibleCount <= 1) return;
       next.add(p);
     }
@@ -1221,7 +1228,7 @@ export default function FanDashboard() {
                     </button>
                     {platDropdownOpen && (
                       <div className="absolute right-0 top-full mt-2 z-20 bg-white rounded-[var(--rad)] p-1.5 min-w-[200px]" style={{ boxShadow: "0 0 0 0.5px rgba(0,0,0,0.04), 0 1px 2px rgba(0,0,0,0.04), 0 8px 24px -6px rgba(0,0,0,0.12), 0 24px 56px -16px rgba(0,0,0,0.16)" }}>
-                        {orderedPlats.map((p) => {
+                        {chartPlats.map((p) => {
                           const off = hiddenPlats.has(p);
                           const solo = !off && orderedPlats.every((x) => x === p || hiddenPlats.has(x));
                           return (
@@ -1319,7 +1326,7 @@ export default function FanDashboard() {
                         cursor={{ stroke: "#d2d2d7", strokeDasharray: "3 3" }}
                         wrapperStyle={{ transition: "none" }}
                       />
-                      {orderedPlats.map((p) => {
+                      {chartPlats.map((p) => {
                         if (hiddenPlats.has(p)) return null;
                         return (
                           <Line
