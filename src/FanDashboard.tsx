@@ -196,21 +196,22 @@ function parseNetworkTab(rows: string[][]) {
   }
   const sortedDates = Array.from(dateMap.keys()).sort();
   const history = sortedDates.map((date) => ({ date, ...dateMap.get(date)! }));
-  // delta is like-for-like: a platform not tracked last month is flagged isNew
-  // and contributes 0, so newly tracked audiences don't count as growth.
-  const platforms: Record<string, { value: number; delta: number; isNew: boolean }> = {};
+  // Growth is the size of the network: a platform added this month counts its
+  // full value as growth, and one no longer tracked counts as a loss, so the
+  // total delta is simply this month's total minus last month's.
+  const platforms: Record<string, { value: number; delta: number }> = {};
+  let totalDelta = 0;
   if (history.length > 0) {
     const latest = history[history.length - 1];
     const prev = history.length >= 2 ? history[history.length - 2] : null;
     for (const [key, val] of Object.entries(latest)) {
       if (key === "date") continue;
       const value = val as number;
-      const tracked = !!prev && typeof prev[key] === "number";
-      platforms[key] = { value, delta: tracked ? value - (prev![key] as number) : 0, isNew: !!prev && !tracked };
+      platforms[key] = { value, delta: prev ? value - ((prev[key] as number) || 0) : 0 };
     }
+    totalDelta = prev ? monthChange(prev, latest, Object.keys({ ...prev, ...latest }).filter((k) => k !== "date")).net : 0;
   }
   const totalValue = Object.values(platforms).reduce((s, p) => s + p.value, 0);
-  const totalDelta = Object.values(platforms).reduce((s, p) => s + p.delta, 0);
   return { history, platforms, totals: { value: totalValue, delta: totalDelta } };
 }
 
@@ -293,18 +294,18 @@ const monthLabel = (ym) => { const [y, m] = ym.split("-"); return new Date(parse
 function platformShareData(artist) {
   return Object.entries(artist.platforms).map(([name, v]) => ({ name, value: v.value, fill: PLATFORMS[name]?.color || "#888" })).sort((a, b) => b.value - a.value);
 }
-// Month-over-month change counted like-for-like: a platform contributes only
-// when it was tracked in both months, so starting to track a platform doesn't
-// read as growth. Platforms first tracked in `row` are returned in `added`.
+// Month-over-month change in network size: adding a page or platform counts as
+// growth and removing one as a loss, so `net` is this month's total across
+// `plats` minus last month's. Platforms tracked in neither month are skipped.
 function monthChange(prev, row, plats) {
   const deltas = [];
-  const added = [];
   for (const p of plats) {
-    if (typeof row[p] !== "number") continue;
-    if (typeof prev[p] !== "number") { added.push(p); continue; }
-    deltas.push({ name: p, delta: row[p] - prev[p], fill: PLATFORMS[p]?.color || "#888" });
+    const has = typeof row[p] === "number";
+    const had = typeof prev[p] === "number";
+    if (!has && !had) continue;
+    deltas.push({ name: p, delta: (has ? row[p] : 0) - (had ? prev[p] : 0), fill: PLATFORMS[p]?.color || "#888" });
   }
-  return { net: deltas.reduce((s, d) => s + d.delta, 0), deltas, added };
+  return { net: deltas.reduce((s, d) => s + d.delta, 0), deltas };
 }
 
 function monthlyVelocity(history, plats) {
@@ -314,13 +315,8 @@ function monthlyVelocity(history, plats) {
   const startIdx = Math.max(0, (firstIdx === -1 ? history.length - 1 : firstIdx) - 1);
   const recent = history.slice(startIdx);
   return recent.slice(1).map((row, i) => {
-    const { net, deltas, added } = monthChange(recent[i], row, plats);
-    return {
-      date: row.date,
-      net,
-      deltas: deltas.sort((a, b) => b.delta - a.delta),
-      added: added.map((p) => ({ name: p, fill: PLATFORMS[p]?.color || "#888" })),
-    };
+    const { net, deltas } = monthChange(recent[i], row, plats);
+    return { date: row.date, net, deltas: deltas.sort((a, b) => b.delta - a.delta) };
   });
 }
 
@@ -344,13 +340,13 @@ function ArrowDownForward({ size = 12, className = "" }: { size?: number; classN
   );
 }
 
-function DeltaPill({ value, isNew = false }: { value: number | null | undefined; isNew?: boolean }) {
+function DeltaPill({ value }: { value: number | null | undefined }) {
   if (value === null || value === undefined)
     return <span className="text-muted text-xs font-semibold">—</span>;
-  if (isNew || value === 0)
+  if (value === 0)
     return (
       <span className="inline-flex items-center leading-none font-semibold tabular-nums rounded-full bg-[#f0f0f3] text-muted text-xs px-2.5 py-1">
-        {isNew ? "New" : 0}
+        0
       </span>
     );
   const up = value > 0;
@@ -545,26 +541,32 @@ export default function FanDashboard() {
     return fullHistory.filter((r) => r.date.startsWith(yearRange));
   }, [fullHistory, yearRange]);
 
+  // The growth section covers every platform ever tracked for this artist, so
+  // one that stopped being tracked keeps its line up to its last month.
+  const chartPlats = useMemo(
+    () => PLAT_ORDER.filter((p) => fullHistory.some((row) => typeof row[p] === "number")),
+    [fullHistory]
+  );
+
   const rangeStats = useMemo(() => {
     if (history.length < 2) return null;
     const first = history[0];
     const last = history[history.length - 1];
-    const plats = Object.keys(artist.platforms);
-    const startTotal = plats.reduce((s, p) => s + (first[p] || 0), 0);
-    const endTotal = plats.reduce((s, p) => s + (last[p] || 0), 0);
-    // Net growth sums like-for-like monthly changes, so platforms first tracked
-    // inside the range aren't counted as growth (end − start can exceed it).
+    const startTotal = chartPlats.reduce((s, p) => s + ((first[p] as number) || 0), 0);
+    const endTotal = chartPlats.reduce((s, p) => s + ((last[p] as number) || 0), 0);
+    // Net growth is the sum of monthly network-size changes, so it equals
+    // end − start; best month is the biggest of them, matching velocity.
     let net = 0;
     let bestMonth = null;
     let bestGain = -Infinity;
     for (let i = 1; i < history.length; i++) {
-      const gain = monthChange(history[i - 1], history[i], plats).net;
+      const gain = monthChange(history[i - 1], history[i], chartPlats).net;
       net += gain;
       if (gain > bestGain) { bestGain = gain; bestMonth = history[i].date; }
     }
     const pct = startTotal > 0 ? ((net / startTotal) * 100) : 0;
     return { startTotal, endTotal, net, pct, bestMonth, bestGain };
-  }, [history, artist]);
+  }, [history, chartPlats]);
 
   const orderedPlats = PLAT_ORDER.filter((p) => artist.platforms[p] !== undefined);
 
@@ -572,22 +574,22 @@ export default function FanDashboard() {
   // line begins cleanly at launch instead of running along 0 then spiking up.
   const chartHistory = useMemo(() => {
     const firstIdx: Record<string, number> = {};
-    orderedPlats.forEach((p) => { firstIdx[p] = history.findIndex((d) => ((d[p] as number) || 0) > 0); });
+    chartPlats.forEach((p) => { firstIdx[p] = history.findIndex((d) => ((d[p] as number) || 0) > 0); });
     return history.map((row, i) => {
       const next: any = { date: row.date };
-      orderedPlats.forEach((p) => { next[p] = firstIdx[p] === -1 || i < firstIdx[p] ? null : ((row[p] as number) || null); });
+      chartPlats.forEach((p) => { next[p] = firstIdx[p] === -1 || i < firstIdx[p] ? null : ((row[p] as number) || null); });
       return next;
     });
-  }, [history, orderedPlats]);
+  }, [history, chartPlats]);
 
-  const velocityData = useMemo(() => monthlyVelocity(fullHistory, orderedPlats), [fullHistory, orderedPlats]);
+  const velocityData = useMemo(() => monthlyVelocity(fullHistory, chartPlats), [fullHistory, chartPlats]);
 
   const yScale = useMemo(() => {
-    const active = orderedPlats.filter((p) => !hiddenPlats.has(p));
+    const active = chartPlats.filter((p) => !hiddenPlats.has(p));
     const maxVal = Math.max(1, ...history.map((d) => Math.max(0, ...active.map((p) => (d[p] as number) || 0))));
     const ticks = niceTicks(maxVal);
     return { ticks, max: ticks[ticks.length - 1] };
-  }, [orderedPlats, hiddenPlats, artist, history]);
+  }, [chartPlats, hiddenPlats, artist, history]);
 
   // Axis-label widths are measured against the Satoshi web font. Until it
   // loads, measureText falls back to a narrower system font and under-reserves
@@ -603,9 +605,9 @@ export default function FanDashboard() {
   // across all platforms so the width stays stable across range/platform
   // toggles rather than jittering with the current view.
   const growthAxisWidth = useMemo(() => {
-    const maxVal = Math.max(1, ...fullHistory.map((d) => Math.max(0, ...orderedPlats.map((p) => (d[p] as number) || 0))));
+    const maxVal = Math.max(1, ...fullHistory.map((d) => Math.max(0, ...chartPlats.map((p) => (d[p] as number) || 0))));
     return axisWidthFor(niceTicks(maxVal));
-  }, [fullHistory, orderedPlats, fontsReady]);
+  }, [fullHistory, chartPlats, fontsReady]);
   // Signed "nice" scale for the velocity bars. Recharts' default auto-domain
   // rounds the max up to a nice number that can leave large headroom (e.g. a
   // ~4.2K max ballooning to a 6K axis). This ceils/floors to the nearest step
@@ -761,7 +763,7 @@ export default function FanDashboard() {
     const next = new Set(hiddenPlats);
     if (next.has(p)) { next.delete(p); }
     else {
-      const visibleCount = orderedPlats.filter((x) => !next.has(x)).length;
+      const visibleCount = chartPlats.filter((x) => !next.has(x)).length;
       if (visibleCount <= 1) return;
       next.add(p);
     }
@@ -770,8 +772,8 @@ export default function FanDashboard() {
 
   // Show only `p`; if `p` is already the only one shown, show everything again.
   const soloPlat = (p) => {
-    const isSolo = orderedPlats.every((x) => x === p || hiddenPlats.has(x)) && !hiddenPlats.has(p);
-    setHiddenPlats(isSolo ? new Set() : new Set(orderedPlats.filter((x) => x !== p)));
+    const isSolo = chartPlats.every((x) => x === p || hiddenPlats.has(x)) && !hiddenPlats.has(p);
+    setHiddenPlats(isSolo ? new Set() : new Set(chartPlats.filter((x) => x !== p)));
   };
 
   const syncLabel = sheetsLoading
@@ -964,7 +966,7 @@ export default function FanDashboard() {
                         <span className="text-[14px] font-normal text-primary whitespace-nowrap leading-none">{d.name}</span>
                       </div>
                       <span className="text-right text-[14px] font-semibold tabular-nums text-primary leading-none">{fmtFull(d.value)}</span>
-                      <div className="flex justify-end items-center h-[14px]">{pd ? <DeltaPill value={pd.delta} isNew={pd.isNew} /> : null}</div>
+                      <div className="flex justify-end items-center h-[14px]">{pd ? <DeltaPill value={pd.delta} /> : null}</div>
                       <div className="h-2.5 rounded-full bg-[#f5f5f7] overflow-hidden">
                         <div className="h-full rounded-full" style={{ width: `${pctNum}%`, background: d.fill }} />
                       </div>
@@ -1221,9 +1223,9 @@ export default function FanDashboard() {
                     </button>
                     {platDropdownOpen && (
                       <div className="absolute right-0 top-full mt-2 z-20 bg-white rounded-[var(--rad)] p-1.5 min-w-[200px]" style={{ boxShadow: "0 0 0 0.5px rgba(0,0,0,0.04), 0 1px 2px rgba(0,0,0,0.04), 0 8px 24px -6px rgba(0,0,0,0.12), 0 24px 56px -16px rgba(0,0,0,0.16)" }}>
-                        {orderedPlats.map((p) => {
+                        {chartPlats.map((p) => {
                           const off = hiddenPlats.has(p);
-                          const solo = !off && orderedPlats.every((x) => x === p || hiddenPlats.has(x));
+                          const solo = !off && chartPlats.every((x) => x === p || hiddenPlats.has(x));
                           return (
                             <div key={p} className="group relative">
                               <button
@@ -1234,7 +1236,7 @@ export default function FanDashboard() {
                                 <span className="w-2.5 h-2.5 rounded-full shrink-0 transition-colors" style={{ background: off ? "#d2d2d7" : PLATFORMS[p].color }} />
                                 <span className="leading-none flex-1 text-left whitespace-nowrap">{p}</span>
                               </button>
-                              {orderedPlats.length > 1 && (
+                              {chartPlats.length > 1 && (
                                 <button
                                   onClick={() => soloPlat(p)}
                                   className="absolute right-1.5 top-1/2 -translate-y-1/2 px-2 py-1 rounded-lg text-[12px] font-medium leading-none text-muted hover:text-primary hover:bg-[#ebebed] transition cursor-pointer opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
@@ -1319,7 +1321,7 @@ export default function FanDashboard() {
                         cursor={{ stroke: "#d2d2d7", strokeDasharray: "3 3" }}
                         wrapperStyle={{ transition: "none" }}
                       />
-                      {orderedPlats.map((p) => {
+                      {chartPlats.map((p) => {
                         if (hiddenPlats.has(p)) return null;
                         return (
                           <Line
@@ -1385,7 +1387,6 @@ export default function FanDashboard() {
                         if (!active || !payload?.length) return null;
                         const point = payload[0].payload;
                         const deltas = point?.deltas ?? [];
-                        const added = point?.added ?? [];
                         const signed = (v: number) => `${v > 0 ? "+" : ""}${fmtFull(v)}`;
                         return (
                           <div className="bg-white rounded-[var(--rad)] p-3.5 min-w-[184px]" style={{ boxShadow: "0 0 0 0.5px rgba(0,0,0,0.04), 0 1px 2px rgba(0,0,0,0.04), 0 8px 24px -6px rgba(0,0,0,0.12), 0 24px 56px -16px rgba(0,0,0,0.16)" }}>
@@ -1398,14 +1399,7 @@ export default function FanDashboard() {
                                   <span className="text-[14px] font-semibold tabular-nums text-primary ml-6">{signed(d.delta)}</span>
                                 </div>
                               ))}
-                              {added.map((d: any) => (
-                                <div key={d.name} className="flex items-center gap-2.5">
-                                  <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: d.fill }} />
-                                  <span className="text-[14px] font-normal text-primary flex-1 whitespace-nowrap">{d.name}</span>
-                                  <span className="text-[14px] font-semibold text-muted ml-6">New</span>
-                                </div>
-                              ))}
-                              <div className={`flex items-center gap-2.5 ${deltas.length || added.length ? "pt-2 mt-0.5" : ""}`}>
+                              <div className={`flex items-center gap-2.5 ${deltas.length ? "pt-2 mt-0.5" : ""}`}>
                                 <span className="w-2.5 h-2.5 shrink-0" />
                                 <span className="text-[14px] font-semibold text-primary flex-1">Net Change</span>
                                 <span className="text-[14px] font-bold tabular-nums text-primary ml-6">{signed(point?.net ?? 0)}</span>

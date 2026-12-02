@@ -150,19 +150,25 @@ function parseNetworkTab(rows) {
   }
   const sortedDates = Array.from(dateMap.keys()).sort();
   const history = sortedDates.map((date) => ({ date, ...dateMap.get(date) }));
+  // Growth is the size of the network (mirrors src/FanDashboard.tsx): a
+  // platform added this month counts its full value as growth and one no
+  // longer tracked counts as a loss, so the total delta is this month's total
+  // minus last month's.
   const platforms = {};
+  let totalDelta = 0;
   if (history.length > 0) {
     const latest = history[history.length - 1];
     const prev = history.length >= 2 ? history[history.length - 2] : null;
     for (const [key, val] of Object.entries(latest)) {
       if (key === "date") continue;
-      const value = val;
-      const tracked = !!prev && typeof prev[key] === "number";
-      platforms[key] = { value, delta: tracked ? value - prev[key] : 0, isNew: !!prev && !tracked };
+      platforms[key] = { value: val, delta: prev ? val - (prev[key] || 0) : 0 };
+    }
+    if (prev) {
+      const sum = (row) => Object.entries(row).reduce((s, [k, v]) => (k === "date" ? s : s + v), 0);
+      totalDelta = sum(latest) - sum(prev);
     }
   }
   const totalValue = Object.values(platforms).reduce((s, p) => s + p.value, 0);
-  const totalDelta = Object.values(platforms).reduce((s, p) => s + p.delta, 0);
   return { history, platforms, totals: { value: totalValue, delta: totalDelta } };
 }
 
