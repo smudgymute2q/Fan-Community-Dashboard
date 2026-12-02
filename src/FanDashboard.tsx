@@ -545,38 +545,26 @@ export default function FanDashboard() {
     return fullHistory.filter((r) => r.date.startsWith(yearRange));
   }, [fullHistory, yearRange]);
 
-  // The growth chart shows every platform ever tracked for this artist, so a
-  // platform that stopped being tracked keeps its line up to its last month.
-  const chartPlats = useMemo(
-    () => PLAT_ORDER.filter((p) => fullHistory.some((row) => typeof row[p] === "number")),
-    [fullHistory]
-  );
-
   const rangeStats = useMemo(() => {
     if (history.length < 2) return null;
     const first = history[0];
     const last = history[history.length - 1];
-    // Start/end totals compare today's platforms so the arrow isn't dragged
-    // down by platforms that later stopped being tracked.
     const plats = Object.keys(artist.platforms);
     const startTotal = plats.reduce((s, p) => s + (first[p] || 0), 0);
     const endTotal = plats.reduce((s, p) => s + (last[p] || 0), 0);
-    // Net growth and best month sum like-for-like monthly changes across every
-    // platform ever tracked, matching velocity: a platform counts only in months
-    // it was tracked in both, so starting or stopping tracking isn't growth/loss.
-    // The % is against everything tracked at the start of the range.
-    const allStart = chartPlats.reduce((s, p) => s + ((first[p] as number) || 0), 0);
+    // Net growth sums like-for-like monthly changes, so platforms first tracked
+    // inside the range aren't counted as growth (end − start can exceed it).
     let net = 0;
     let bestMonth = null;
     let bestGain = -Infinity;
     for (let i = 1; i < history.length; i++) {
-      const gain = monthChange(history[i - 1], history[i], chartPlats).net;
+      const gain = monthChange(history[i - 1], history[i], plats).net;
       net += gain;
       if (gain > bestGain) { bestGain = gain; bestMonth = history[i].date; }
     }
-    const pct = allStart > 0 ? ((net / allStart) * 100) : 0;
+    const pct = startTotal > 0 ? ((net / startTotal) * 100) : 0;
     return { startTotal, endTotal, net, pct, bestMonth, bestGain };
-  }, [history, artist, chartPlats]);
+  }, [history, artist]);
 
   const orderedPlats = PLAT_ORDER.filter((p) => artist.platforms[p] !== undefined);
 
@@ -584,22 +572,22 @@ export default function FanDashboard() {
   // line begins cleanly at launch instead of running along 0 then spiking up.
   const chartHistory = useMemo(() => {
     const firstIdx: Record<string, number> = {};
-    chartPlats.forEach((p) => { firstIdx[p] = history.findIndex((d) => ((d[p] as number) || 0) > 0); });
+    orderedPlats.forEach((p) => { firstIdx[p] = history.findIndex((d) => ((d[p] as number) || 0) > 0); });
     return history.map((row, i) => {
       const next: any = { date: row.date };
-      chartPlats.forEach((p) => { next[p] = firstIdx[p] === -1 || i < firstIdx[p] ? null : ((row[p] as number) || null); });
+      orderedPlats.forEach((p) => { next[p] = firstIdx[p] === -1 || i < firstIdx[p] ? null : ((row[p] as number) || null); });
       return next;
     });
-  }, [history, chartPlats]);
+  }, [history, orderedPlats]);
 
-  const velocityData = useMemo(() => monthlyVelocity(fullHistory, chartPlats), [fullHistory, chartPlats]);
+  const velocityData = useMemo(() => monthlyVelocity(fullHistory, orderedPlats), [fullHistory, orderedPlats]);
 
   const yScale = useMemo(() => {
-    const active = chartPlats.filter((p) => !hiddenPlats.has(p));
+    const active = orderedPlats.filter((p) => !hiddenPlats.has(p));
     const maxVal = Math.max(1, ...history.map((d) => Math.max(0, ...active.map((p) => (d[p] as number) || 0))));
     const ticks = niceTicks(maxVal);
     return { ticks, max: ticks[ticks.length - 1] };
-  }, [chartPlats, hiddenPlats, artist, history]);
+  }, [orderedPlats, hiddenPlats, artist, history]);
 
   // Axis-label widths are measured against the Satoshi web font. Until it
   // loads, measureText falls back to a narrower system font and under-reserves
@@ -615,9 +603,9 @@ export default function FanDashboard() {
   // across all platforms so the width stays stable across range/platform
   // toggles rather than jittering with the current view.
   const growthAxisWidth = useMemo(() => {
-    const maxVal = Math.max(1, ...fullHistory.map((d) => Math.max(0, ...chartPlats.map((p) => (d[p] as number) || 0))));
+    const maxVal = Math.max(1, ...fullHistory.map((d) => Math.max(0, ...orderedPlats.map((p) => (d[p] as number) || 0))));
     return axisWidthFor(niceTicks(maxVal));
-  }, [fullHistory, chartPlats, fontsReady]);
+  }, [fullHistory, orderedPlats, fontsReady]);
   // Signed "nice" scale for the velocity bars. Recharts' default auto-domain
   // rounds the max up to a nice number that can leave large headroom (e.g. a
   // ~4.2K max ballooning to a 6K axis). This ceils/floors to the nearest step
@@ -773,7 +761,7 @@ export default function FanDashboard() {
     const next = new Set(hiddenPlats);
     if (next.has(p)) { next.delete(p); }
     else {
-      const visibleCount = chartPlats.filter((x) => !next.has(x)).length;
+      const visibleCount = orderedPlats.filter((x) => !next.has(x)).length;
       if (visibleCount <= 1) return;
       next.add(p);
     }
@@ -782,8 +770,8 @@ export default function FanDashboard() {
 
   // Show only `p`; if `p` is already the only one shown, show everything again.
   const soloPlat = (p) => {
-    const isSolo = chartPlats.every((x) => x === p || hiddenPlats.has(x)) && !hiddenPlats.has(p);
-    setHiddenPlats(isSolo ? new Set() : new Set(chartPlats.filter((x) => x !== p)));
+    const isSolo = orderedPlats.every((x) => x === p || hiddenPlats.has(x)) && !hiddenPlats.has(p);
+    setHiddenPlats(isSolo ? new Set() : new Set(orderedPlats.filter((x) => x !== p)));
   };
 
   const syncLabel = sheetsLoading
@@ -1233,9 +1221,9 @@ export default function FanDashboard() {
                     </button>
                     {platDropdownOpen && (
                       <div className="absolute right-0 top-full mt-2 z-20 bg-white rounded-[var(--rad)] p-1.5 min-w-[200px]" style={{ boxShadow: "0 0 0 0.5px rgba(0,0,0,0.04), 0 1px 2px rgba(0,0,0,0.04), 0 8px 24px -6px rgba(0,0,0,0.12), 0 24px 56px -16px rgba(0,0,0,0.16)" }}>
-                        {chartPlats.map((p) => {
+                        {orderedPlats.map((p) => {
                           const off = hiddenPlats.has(p);
-                          const solo = !off && chartPlats.every((x) => x === p || hiddenPlats.has(x));
+                          const solo = !off && orderedPlats.every((x) => x === p || hiddenPlats.has(x));
                           return (
                             <div key={p} className="group relative">
                               <button
@@ -1246,7 +1234,7 @@ export default function FanDashboard() {
                                 <span className="w-2.5 h-2.5 rounded-full shrink-0 transition-colors" style={{ background: off ? "#d2d2d7" : PLATFORMS[p].color }} />
                                 <span className="leading-none flex-1 text-left whitespace-nowrap">{p}</span>
                               </button>
-                              {chartPlats.length > 1 && (
+                              {orderedPlats.length > 1 && (
                                 <button
                                   onClick={() => soloPlat(p)}
                                   className="absolute right-1.5 top-1/2 -translate-y-1/2 px-2 py-1 rounded-lg text-[12px] font-medium leading-none text-muted hover:text-primary hover:bg-[#ebebed] transition cursor-pointer opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
@@ -1331,7 +1319,7 @@ export default function FanDashboard() {
                         cursor={{ stroke: "#d2d2d7", strokeDasharray: "3 3" }}
                         wrapperStyle={{ transition: "none" }}
                       />
-                      {chartPlats.map((p) => {
+                      {orderedPlats.map((p) => {
                         if (hiddenPlats.has(p)) return null;
                         return (
                           <Line
