@@ -1331,16 +1331,7 @@ export default function FanDashboard() {
                             name={p}
                             stroke={PLATFORMS[p].color}
                             strokeWidth={2}
-                            // A month with no tracked month on either side has
-                            // no line to draw, so show it as a dot instead.
-                            dot={({ cx, cy, index, value }: any) => {
-                              const prevVal = chartHistory[index - 1]?.[p];
-                              const nextVal = chartHistory[index + 1]?.[p];
-                              const lone = value != null && prevVal == null && nextVal == null;
-                              return lone && cx != null && cy != null
-                                ? <circle key={`${p}-${index}`} cx={cx} cy={cy} r={4} fill={PLATFORMS[p].color} stroke="white" strokeWidth={2} />
-                                : <g key={`${p}-${index}`} />;
-                            }}
+                            dot={false}
                             activeDot={{ r: 4, strokeWidth: 2, stroke: "white" }}
                             isAnimationActive={false}
                             connectNulls={false}
