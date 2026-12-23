@@ -196,29 +196,19 @@ function parseNetworkTab(rows: string[][]) {
   }
   const sortedDates = Array.from(dateMap.keys()).sort();
   const history = sortedDates.map((date) => ({ date, ...dateMap.get(date)! }));
-  // Growth is the size of the network: a platform added this month counts its
-  // full value as growth, and one no longer tracked counts as a loss, so the
-  // total delta is simply this month's total minus last month's.
   const platforms: Record<string, { value: number; delta: number }> = {};
-  let totalDelta = 0;
   if (history.length > 0) {
     const latest = history[history.length - 1];
     const prev = history.length >= 2 ? history[history.length - 2] : null;
     for (const [key, val] of Object.entries(latest)) {
       if (key === "date") continue;
       const value = val as number;
-      platforms[key] = { value, delta: prev ? value - ((prev[key] as number) || 0) : 0 };
+      const prevVal = prev && typeof prev[key] === "number" ? (prev[key] as number) : value;
+      platforms[key] = { value, delta: value - prevVal };
     }
-    // A platform that stopped being tracked this month keeps a 0-reach row
-    // with its loss, so the platform pills always add up to the total.
-    if (prev) {
-      for (const [key, val] of Object.entries(prev)) {
-        if (key !== "date" && !(key in latest)) platforms[key] = { value: 0, delta: -(val as number) };
-      }
-    }
-    totalDelta = Object.values(platforms).reduce((s, p) => s + p.delta, 0);
   }
   const totalValue = Object.values(platforms).reduce((s, p) => s + p.value, 0);
+  const totalDelta = Object.values(platforms).reduce((s, p) => s + p.delta, 0);
   return { history, platforms, totals: { value: totalValue, delta: totalDelta } };
 }
 
@@ -245,11 +235,9 @@ const STATIC_ARTISTS = [
   { slug: "hxg", name: "HXG" },
   { slug: "jim-legxacy", name: "Jim Legxacy" },
   { slug: "ken-carson", name: "Ken Carson" },
-  { slug: "nettspend", name: "Nettspend" },
   { slug: "opium", name: "Opium" },
   { slug: "pierre-bourne", name: "Pi'erre Bourne" },
   { slug: "playboi-carti", name: "Playboi Carti" },
-  { slug: "pz", name: "Pz'" },
   { slug: "rema", name: "Rema" },
   { slug: "untiljapan", name: "untiljapan" },
   { slug: "2hollis", name: "2hollis" },
@@ -258,63 +246,12 @@ const STATIC_ARTISTS = [
 
 const fmt = (n) => { if (n === undefined || n === null) return "—"; const abs = Math.abs(n); if (abs >= 1_000_000) return (n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 2) + "M"; if (abs >= 10_000) return (n / 1_000).toFixed(0) + "K"; if (abs >= 1_000) return (n / 1_000).toFixed(1).replace(/\.0$/, "") + "K"; return n.toLocaleString(); };
 const fmtFull = (n) => (n ?? 0).toLocaleString();
-// Percentage display: 1 decimal (trailing .0 dropped); values that would round
-// to 0.0 expand until a significant digit shows (e.g. 0.02). Sign not included.
-const fmtPct = (n) => { const abs = Math.abs(n); if (abs === 0) return "0"; if (abs >= 0.05) return n.toFixed(1).replace(/\.0$/, ""); for (let d = 2; d <= 6; d++) { if (/[1-9]/.test(n.toFixed(d).split(".")[1] ?? "")) return n.toFixed(d); } return n.toFixed(6); };
-
-// Measure the rendered width (px) of a chart axis tick label using a hidden
-// span styled exactly like the ticks (`.fng-axis` uppercase + 0.05em spacing,
-// 11px/600 Satoshi). Real DOM layout captures the true font metrics, so this
-// stays accurate where canvas measureText under-reports.
-let _measureEl: HTMLSpanElement | null = null;
-const axisLabelWidth = (text: string): number => {
-  const upper = text.toUpperCase();
-  if (typeof document === "undefined") return upper.length * 8; // SSR fallback
-  if (!_measureEl) {
-    _measureEl = document.createElement("span");
-    _measureEl.style.cssText =
-      "position:absolute;left:-9999px;top:-9999px;visibility:hidden;white-space:nowrap;" +
-      "font-family:'SF Pro Text',-apple-system,BlinkMacSystemFont,ui-sans-serif,system-ui,sans-serif;" +
-      "font-size:11px;font-weight:500;letter-spacing:0.05em;text-transform:uppercase;";
-    document.body.appendChild(_measureEl);
-  }
-  _measureEl.textContent = upper;
-  return _measureEl.getBoundingClientRect().width;
-};
-
-// YAxis width that fits the widest formatted tick label: the label itself plus
-// the 10px tickMargin and a small left gutter so nothing touches the card edge.
-const axisWidthFor = (values: number[]): number =>
-  Math.ceil(Math.max(0, ...values.map((v) => axisLabelWidth(fmt(v))))) + 18;
-
-// "Nice" 5-tick scale [0 .. rounded max] for a given data maximum.
-const niceTicks = (maxVal: number): number[] => {
-  const rawStep = Math.max(1, maxVal) / 4;
-  const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
-  const norm = rawStep / mag;
-  const step = ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 10].find((f) => f >= norm) ?? 10) * mag;
-  return [0, step, step * 2, step * 3, step * 4];
-};
 const fmtPageDate = (s: string) => { const [m, d, y] = s.split("/").map(Number); const mon = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][m - 1]; return y === new Date().getFullYear() ? `${mon} ${d}` : `${mon} ${d}, ${y}`; };
 const monthLabel = (ym) => { const [y, m] = ym.split("-"); return new Date(parseInt(y), parseInt(m) - 1, 1).toLocaleString("en", { month: "short", year: "numeric" }); };
 
 function platformShareData(artist) {
   return Object.entries(artist.platforms).map(([name, v]) => ({ name, value: v.value, fill: PLATFORMS[name]?.color || "#888" })).sort((a, b) => b.value - a.value);
 }
-// Month-over-month change in network size: adding a page or platform counts as
-// growth and removing one as a loss, so `net` is this month's total across
-// `plats` minus last month's. Platforms tracked in neither month are skipped.
-function monthChange(prev, row, plats) {
-  const deltas = [];
-  for (const p of plats) {
-    const has = typeof row[p] === "number";
-    const had = typeof prev[p] === "number";
-    if (!has && !had) continue;
-    deltas.push({ name: p, delta: (has ? row[p] : 0) - (had ? prev[p] : 0), fill: PLATFORMS[p]?.color || "#888" });
-  }
-  return { net: deltas.reduce((s, d) => s + d.delta, 0), deltas };
-}
-
 function monthlyVelocity(history, plats) {
   if (history.length < 2) return [];
   const latestYear = history[history.length - 1].date.slice(0, 4);
@@ -322,47 +259,33 @@ function monthlyVelocity(history, plats) {
   const startIdx = Math.max(0, (firstIdx === -1 ? history.length - 1 : firstIdx) - 1);
   const recent = history.slice(startIdx);
   return recent.slice(1).map((row, i) => {
-    const { net, deltas } = monthChange(recent[i], row, plats);
-    return { date: row.date, net, deltas: deltas.sort((a, b) => b.delta - a.delta) };
+    const prev = recent[i];
+    const total = plats.reduce((s, p) => s + (row[p] || 0), 0);
+    const totalPrev = plats.reduce((s, p) => s + (prev[p] || 0), 0);
+    return { date: row.date, net: total - totalPrev };
   });
 }
 
 // ---- Components ----
 
-// Filled SF-style diagonal arrows (arrow.up.forward / arrow.down.forward),
-// tinted via currentColor. Used for the delta indicator inside pills.
-function ArrowUpForward({ size = 12, className = "" }: { size?: number; className?: string }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 14.7974 14.419" fill="currentColor" stroke="currentColor" strokeWidth={0.5} strokeLinejoin="round" strokeLinecap="round" className={className} aria-hidden="true">
-      <path d="M0.27467 14.148C0.635999 14.4996 1.13405 14.5191 1.50514 14.148L11.4172 4.24565L13.4094 2.09722C13.7415 1.76519 13.7415 1.32573 13.4192 1.01323C13.0969 0.690967 12.6477 0.681202 12.3255 1.01323L10.177 3.00542L0.27467 12.9175C-0.0964233 13.2886-0.0866577 13.7867 0.27467 14.148ZM12.6575 7.2144L12.6575 10.8179C12.6575 11.2867 13.0676 11.7066 13.5462 11.7066C14.0149 11.7066 14.4348 11.316 14.4348 10.7789L14.4251 0.964405C14.4251 0.397999 14.054 0.0171393 13.4778 0.0171393L3.65358 0.0171393C3.1067 0.0171393 2.73561 0.427296 2.73561 0.896046C2.73561 1.3648 3.15553 1.76519 3.61451 1.76519L7.01295 1.76519L12.8919 1.56987Z" />
-    </svg>
-  );
-}
-
-function ArrowDownForward({ size = 12, className = "" }: { size?: number; className?: string }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 14.7974 14.4629" fill="currentColor" stroke="currentColor" strokeWidth={0.5} strokeLinejoin="round" strokeLinecap="round" className={className} aria-hidden="true">
-      <path d="M0.27467 0.332031C-0.0866577 0.683594-0.0964233 1.19141 0.27467 1.55273L10.177 11.4746L12.3255 13.4668C12.6477 13.7891 13.0969 13.7891 13.4192 13.4668C13.7415 13.1445 13.7415 12.7051 13.4094 12.3828L11.4172 10.2344L1.50514 0.332031C1.13405-0.0390625 0.635999-0.0195312 0.27467 0.332031ZM12.6575 7.26562L12.8919 12.9004L7.01295 12.7051L3.61451 12.7051C3.15553 12.7051 2.73561 13.1055 2.73561 13.5742C2.73561 14.043 3.1067 14.4629 3.65358 14.4629L13.4778 14.4629C14.054 14.4629 14.4251 14.0723 14.4251 13.5156L14.4348 3.69141C14.4348 3.16406 14.0149 2.76367 13.5462 2.76367C13.0676 2.76367 12.6575 3.19336 12.6575 3.65234Z" />
-    </svg>
-  );
-}
-
-function DeltaPill({ value }: { value: number | null | undefined }) {
+function DeltaPill({ value, small = false }: { value: number | null | undefined; small?: boolean }) {
   if (value === null || value === undefined)
-    return <span className="text-muted text-xs font-semibold">—</span>;
+    return <span className={`text-muted ${small ? "text-[10px]" : "text-xs"} font-medium`}>—</span>;
   if (value === 0)
     return (
-      <span className="inline-flex items-center leading-none font-semibold tabular-nums rounded-full bg-[#f0f0f3] text-muted text-xs px-2.5 py-1">
+      <span className={`inline-flex items-center font-semibold tabular-nums rounded-full bg-[#f0f0f3] text-muted ${
+        small ? "text-[10px] px-1.5 py-0.5" : "text-xs px-2 py-0.5"
+      }`}>
         0
       </span>
     );
   const up = value > 0;
   return (
-    <span className={`inline-flex items-center gap-1 leading-none font-semibold tabular-nums rounded-full text-xs px-2.5 py-1 ${up ? "bg-[#e8f5ea] text-pos" : "bg-[#fdecea] text-neg"}`}>
+    <span className={`inline-flex items-center gap-0.5 font-semibold tabular-nums rounded-full ${
+      small ? "text-[10px] px-1.5 py-0.5" : "text-xs px-2 py-0.5"
+    } ${up ? "bg-[#e8f5ea] text-pos" : "bg-[#fdecea] text-neg"}`}>
       {up ? "+" : ""}{fmtFull(value)}
-      {up
-        ? <ArrowUpForward size={8} className="shrink-0" />
-        : <ArrowDownForward size={8} className="shrink-0" />}
+      <span className={small ? "text-[8px] -mr-0.5" : "text-[10px] -mr-0.5"}>{up ? "\u2197" : "\u2198"}</span>
     </span>
   );
 }
@@ -378,14 +301,14 @@ function ChartTooltip({ active, payload, label }: any) {
   if (!rows.length) return null;
   return (
     <div className="bg-white rounded-[var(--rad)] p-3.5 min-w-[184px]" style={{ boxShadow: "0 0 0 0.5px rgba(0,0,0,0.04), 0 1px 2px rgba(0,0,0,0.04), 0 8px 24px -6px rgba(0,0,0,0.12), 0 24px 56px -16px rgba(0,0,0,0.16)" }}>
-      <div className="text-[11px] font-medium uppercase tracking-wider text-muted mb-3">
+      <div className="text-[11px] font-semibold uppercase tracking-wider text-muted mb-3">
         {label && typeof label === "string" && label.includes("-") ? monthLabel(label) : label}
       </div>
       <div className="flex flex-col gap-2">
         {rows.map((p) => (
           <div key={p.dataKey || p.name} className="flex items-center gap-2.5">
             <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: p.color || p.fill }} />
-            <span className="text-[14px] font-normal text-primary flex-1 whitespace-nowrap">{p.name}</span>
+            <span className="text-[14px] font-medium text-primary flex-1 whitespace-nowrap">{p.name}</span>
             <span className="text-[14px] font-semibold tabular-nums text-primary ml-6">{fmtFull(p.value)}</span>
           </div>
         ))}
@@ -529,7 +452,9 @@ export default function FanDashboard() {
   const artist = artists.find((a) => a.slug === selectedSlug)!;
 
   useEffect(() => {
+    setPagesPlatform("Discord");
     setHiddenPlats(new Set());
+    setShowStarredOnly(false);
   }, [selectedSlug]);
 
   const fullHistory = useMemo(
@@ -548,32 +473,25 @@ export default function FanDashboard() {
     return fullHistory.filter((r) => r.date.startsWith(yearRange));
   }, [fullHistory, yearRange]);
 
-  // The growth section covers every platform ever tracked for this artist, so
-  // one that stopped being tracked keeps its line up to its last month.
-  const chartPlats = useMemo(
-    () => PLAT_ORDER.filter((p) => fullHistory.some((row) => typeof row[p] === "number")),
-    [fullHistory]
-  );
-
   const rangeStats = useMemo(() => {
     if (history.length < 2) return null;
     const first = history[0];
     const last = history[history.length - 1];
-    const startTotal = chartPlats.reduce((s, p) => s + ((first[p] as number) || 0), 0);
-    const endTotal = chartPlats.reduce((s, p) => s + ((last[p] as number) || 0), 0);
-    // Net growth is the sum of monthly network-size changes, so it equals
-    // end − start; best month is the biggest of them, matching velocity.
-    let net = 0;
+    const plats = Object.keys(artist.platforms);
+    const startTotal = plats.reduce((s, p) => s + (first[p] || 0), 0);
+    const endTotal = plats.reduce((s, p) => s + (last[p] || 0), 0);
+    const net = endTotal - startTotal;
+    const pct = startTotal > 0 ? ((net / startTotal) * 100) : 0;
     let bestMonth = null;
     let bestGain = -Infinity;
     for (let i = 1; i < history.length; i++) {
-      const gain = monthChange(history[i - 1], history[i], chartPlats).net;
-      net += gain;
+      const prev = plats.reduce((s, p) => s + (history[i - 1][p] || 0), 0);
+      const cur = plats.reduce((s, p) => s + (history[i][p] || 0), 0);
+      const gain = cur - prev;
       if (gain > bestGain) { bestGain = gain; bestMonth = history[i].date; }
     }
-    const pct = startTotal > 0 ? ((net / startTotal) * 100) : 0;
     return { startTotal, endTotal, net, pct, bestMonth, bestGain };
-  }, [history, chartPlats]);
+  }, [history, artist]);
 
   const orderedPlats = PLAT_ORDER.filter((p) => artist.platforms[p] !== undefined);
 
@@ -581,67 +499,25 @@ export default function FanDashboard() {
   // line begins cleanly at launch instead of running along 0 then spiking up.
   const chartHistory = useMemo(() => {
     const firstIdx: Record<string, number> = {};
-    chartPlats.forEach((p) => { firstIdx[p] = history.findIndex((d) => ((d[p] as number) || 0) > 0); });
+    orderedPlats.forEach((p) => { firstIdx[p] = history.findIndex((d) => ((d[p] as number) || 0) > 0); });
     return history.map((row, i) => {
       const next: any = { date: row.date };
-      chartPlats.forEach((p) => { next[p] = firstIdx[p] === -1 || i < firstIdx[p] ? null : ((row[p] as number) || null); });
+      orderedPlats.forEach((p) => { next[p] = firstIdx[p] === -1 || i < firstIdx[p] ? null : ((row[p] as number) || null); });
       return next;
     });
-  }, [history, chartPlats]);
+  }, [history, orderedPlats]);
 
-  const velocityData = useMemo(() => monthlyVelocity(fullHistory, chartPlats), [fullHistory, chartPlats]);
+  const velocityData = useMemo(() => monthlyVelocity(fullHistory, orderedPlats), [fullHistory, orderedPlats]);
 
   const yScale = useMemo(() => {
-    const active = chartPlats.filter((p) => !hiddenPlats.has(p));
+    const active = orderedPlats.filter((p) => !hiddenPlats.has(p));
     const maxVal = Math.max(1, ...history.map((d) => Math.max(0, ...active.map((p) => (d[p] as number) || 0))));
-    const ticks = niceTicks(maxVal);
-    return { ticks, max: ticks[ticks.length - 1] };
-  }, [chartPlats, hiddenPlats, artist, history]);
-
-  // Axis-label widths are measured against the Satoshi web font. Until it
-  // loads, measureText falls back to a narrower system font and under-reserves
-  // space, so recompute once fonts are ready.
-  const [fontsReady, setFontsReady] = useState(false);
-  useEffect(() => {
-    const fonts = (document as any).fonts;
-    if (fonts?.ready) fonts.ready.then(() => setFontsReady(true));
-    else setFontsReady(true);
-  }, []);
-
-  // Reserve axis space per artist: base it on the artist's full-history max
-  // across all platforms so the width stays stable across range/platform
-  // toggles rather than jittering with the current view.
-  const growthAxisWidth = useMemo(() => {
-    const maxVal = Math.max(1, ...fullHistory.map((d) => Math.max(0, ...chartPlats.map((p) => (d[p] as number) || 0))));
-    return axisWidthFor(niceTicks(maxVal));
-  }, [fullHistory, chartPlats, fontsReady]);
-  // Signed "nice" scale for the velocity bars. Recharts' default auto-domain
-  // rounds the max up to a nice number that can leave large headroom (e.g. a
-  // ~4.2K max ballooning to a 6K axis). This ceils/floors to the nearest step
-  // instead, keeping the tallest bar close to the top edge.
-  const velocityScale = useMemo(() => {
-    const nets = velocityData.map((d) => d.net);
-    const lo = Math.min(0, ...nets);
-    const hi = Math.max(0, ...nets);
-    const span = Math.max(1, hi - lo);
-    const rawStep = span / 4;
+    const rawStep = maxVal / 4;
     const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
     const norm = rawStep / mag;
     const step = ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 10].find((f) => f >= norm) ?? 10) * mag;
-    const niceLo = Math.floor(lo / step) * step;
-    const niceHi = Math.ceil(hi / step) * step;
-    const ticks: number[] = [];
-    for (let t = niceLo; t <= niceHi + step * 1e-6; t += step) ticks.push(Math.round(t));
-    return { ticks, min: niceLo, max: niceHi };
-  }, [velocityData]);
-
-  // Size the axis to the tick labels actually rendered (velocityScale.ticks),
-  // not the raw net range — the scale ceils/floors to nice numbers, so the
-  // widest label (e.g. "100" from a 95 max) can be wider than any net value.
-  const velocityAxisWidth = useMemo(
-    () => axisWidthFor(velocityScale.ticks),
-    [velocityScale, fontsReady]
-  );
+    return { ticks: [0, step, step * 2, step * 3, step * 4], max: step * 4 };
+  }, [orderedPlats, hiddenPlats, artist, history]);
 
   const fpAvailablePlatforms = useMemo(() => {
     const pages = showStarredOnly ? artist.pages.filter((p) => p.managed) : artist.pages;
@@ -676,23 +552,6 @@ export default function FanDashboard() {
       return 0;
     });
   }, [artist.pages, fpEffectivePlatform, showStarredOnly, pagesSort]);
-
-  // Widest value/date across every platform of every artist, so the numeric
-  // columns keep the same width when switching platforms or artists instead of
-  // shifting.
-  const fpColSizers = useMemo(() => {
-    const all = artists.flatMap((a) => a.pages);
-    const pages = showStarredOnly ? all.filter((p) => p.managed) : all;
-    // Counts render tabular-nums, so equal-length strings are equal width and
-    // the longest one is the widest. Dates carry month names of differing width
-    // ("May" is wider than "Jun"), so length can't rank them — lay out every
-    // distinct date instead and let the browser pick the widest.
-    const widest = (vals: string[]) => vals.reduce((a, b) => (b.length > a.length ? b : a), "");
-    return {
-      followers: widest(pages.map((p) => fmtFull(p.followers))),
-      latest: [...new Set(pages.map((p) => (p.latest ? fmtPageDate(p.latest) : "—")))],
-    };
-  }, [artists, showStarredOnly]);
 
   const fpEntityPlural = fpEffectivePlatform === "Discord" ? "servers"
     : fpEffectivePlatform === "Reddit" ? "subreddits"
@@ -770,17 +629,11 @@ export default function FanDashboard() {
     const next = new Set(hiddenPlats);
     if (next.has(p)) { next.delete(p); }
     else {
-      const visibleCount = chartPlats.filter((x) => !next.has(x)).length;
+      const visibleCount = orderedPlats.filter((x) => !next.has(x)).length;
       if (visibleCount <= 1) return;
       next.add(p);
     }
     setHiddenPlats(next);
-  };
-
-  // Show only `p`; if `p` is already the only one shown, show everything again.
-  const soloPlat = (p) => {
-    const isSolo = chartPlats.every((x) => x === p || hiddenPlats.has(x)) && !hiddenPlats.has(p);
-    setHiddenPlats(isSolo ? new Set() : new Set(chartPlats.filter((x) => x !== p)));
   };
 
   const syncLabel = sheetsLoading
@@ -797,7 +650,7 @@ export default function FanDashboard() {
 
   if (sheetsLoading || !hasData) {
     return (
-      <div className="flex h-screen overflow-hidden bg-[#f5f5f7]" style={{ fontFamily: "'SF Pro Text', -apple-system, BlinkMacSystemFont, ui-sans-serif, system-ui, sans-serif" }}>
+      <div className="flex h-screen overflow-hidden bg-[#f5f5f7]" style={{ fontFamily: "'Satoshi', ui-sans-serif, system-ui, -apple-system, sans-serif" }}>
         <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
           <header className="px-[var(--pad)] pt-[var(--pad)] pb-[var(--pad)] flex items-center justify-end gap-4 shrink-0">
             <div className="flex items-center gap-[var(--pad)]">
@@ -835,7 +688,7 @@ export default function FanDashboard() {
   return (
     <div
       className="flex h-screen overflow-hidden text-primary"
-      style={{ fontFamily: "'SF Pro Text', -apple-system, BlinkMacSystemFont, ui-sans-serif, system-ui, sans-serif" }}
+      style={{ fontFamily: "'Satoshi', ui-sans-serif, system-ui, -apple-system, sans-serif" }}
     >
       <style>{`
         .recharts-cartesian-axis-tick text { fill: #86868b; font-variant-numeric: tabular-nums; }
@@ -854,7 +707,7 @@ export default function FanDashboard() {
         <header className="px-[var(--pad)] pt-[var(--pad)] pb-[var(--pad)] flex items-center justify-end gap-4 shrink-0">
           <div className="flex items-center gap-[var(--pad)] shrink-0 relative">
             {/* Sync status */}
-            <div className="flex items-center gap-2.5 h-12 px-4 rounded-full bg-white text-[14px] font-normal text-primary">
+            <div className="flex items-center gap-2.5 h-12 px-4 rounded-full bg-white text-[14px] font-medium text-primary">
               <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${sheetsLoading ? "bg-[#ff9f0a]" : "bg-[#34c759] animate-pulse"}`} />
               <span className="leading-none">{syncLabel}</span>
             </div>
@@ -881,7 +734,7 @@ export default function FanDashboard() {
                   />
                 </div>
                 <div className="text-left leading-tight min-w-0">
-                  <div className="text-[14px] font-normal text-primary truncate max-w-[150px]">{artist.name}</div>
+                  <div className="text-[14px] font-medium text-primary truncate max-w-[150px]">{artist.name}</div>
                 </div>
                 <ChevronDown size={16} className={`text-muted transition-transform ${switcherOpen ? "rotate-180" : ""}`} />
               </button>
@@ -908,7 +761,7 @@ export default function FanDashboard() {
                             }}
                           />
                         </div>
-                        <span className="flex-1 min-w-0 text-[14px] font-normal text-primary truncate">{a.name}</span>
+                        <span className="flex-1 min-w-0 text-[14px] font-medium text-primary truncate">{a.name}</span>
                       </button>
                     );
                   })}
@@ -931,14 +784,14 @@ export default function FanDashboard() {
             <div className={`col-span-12 lg:col-span-6 ${CARD} p-[var(--pad)] min-h-0 overflow-y-auto overflow-x-hidden`}>
               <div className="flex items-center gap-2.5">
                 <PieIcon size={20} className="text-primary shrink-0" strokeWidth={2.25} />
-                <h2 className="text-[14px] font-semibold text-primary whitespace-nowrap leading-none">Fan Community Reach</h2>
+                <h2 className="text-[14px] font-semibold text-primary whitespace-nowrap leading-none">Fan Network Reach</h2>
               </div>
               <div
                 className="mt-[var(--vlg)] mb-[var(--vlg)] grid gap-x-[var(--cgap)] gap-y-[var(--vsm)]"
                 style={{ gridTemplateColumns: "max-content max-content", justifyContent: "start" }}
               >
-                <div className="text-[11px] font-medium uppercase tracking-wider text-muted leading-none">Total Reach</div>
-                <div className="text-[11px] font-medium uppercase tracking-wider text-muted leading-none">Last Month</div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-muted leading-none">Total Reach</div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-muted leading-none">Last Month</div>
                 <div className="flex items-center h-[14px] text-[14px] font-semibold tabular-nums text-primary leading-none">{fmtFull(artist.totals.value)}</div>
                 <div className="flex items-center h-[14px]"><DeltaPill value={artist.totals.delta} /></div>
               </div>
@@ -949,7 +802,7 @@ export default function FanDashboard() {
                 style={{ gridTemplateColumns: "max-content max-content max-content minmax(0,1fr) max-content" }}
               >
                 <div
-                  className="grid items-center gap-x-[var(--cgap)] pb-0 leading-none text-[11px] font-medium uppercase tracking-wider text-muted"
+                  className="grid items-center gap-x-[var(--cgap)] pb-0 leading-none text-[11px] font-semibold uppercase tracking-wider text-muted"
                   style={{ gridColumn: "1 / -1", gridTemplateColumns: "subgrid" }}
                 >
                   <span>Platform</span>
@@ -961,7 +814,7 @@ export default function FanDashboard() {
                 {platformShareData(artist).map((d, i, arr) => {
                   const pd = artist.platforms[d.name];
                   const pctNum = artist.totals.value > 0 ? (d.value / artist.totals.value) * 100 : 0;
-                  const pct = fmtPct(pctNum);
+                  const pct = (() => { const abs = Math.abs(pctNum); if (pctNum === 0) return "0"; for (let d = 1; d <= 6; d++) { const s = abs.toFixed(d); if (/[1-9]/.test(s.split(".")[1] ?? "")) return pctNum.toFixed(d); } return pctNum.toFixed(1); })();
                   return (
                     <div
                       key={d.name}
@@ -970,7 +823,7 @@ export default function FanDashboard() {
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: d.fill }} />
-                        <span className="text-[14px] font-normal text-primary whitespace-nowrap leading-none">{d.name}</span>
+                        <span className="text-[14px] font-medium text-primary whitespace-nowrap leading-none">{d.name}</span>
                       </div>
                       <span className="text-right text-[14px] font-semibold tabular-nums text-primary leading-none">{fmtFull(d.value)}</span>
                       <div className="flex justify-end items-center h-[14px]">{pd ? <DeltaPill value={pd.delta} /> : null}</div>
@@ -1012,7 +865,7 @@ export default function FanDashboard() {
                       className="relative z-20 flex items-center gap-2 h-[34px] pl-3 pr-2.5 rounded-full bg-[#f5f5f7] hover:bg-[#ebebed] transition cursor-pointer"
                     >
                       <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: PLATFORMS[fpEffectivePlatform]?.color ?? "#8e8e93" }} />
-                      <span className="text-[14px] font-normal text-primary whitespace-nowrap leading-none">{fpEffectivePlatform}</span>
+                      <span className="text-[14px] font-medium text-primary whitespace-nowrap leading-none">{fpEffectivePlatform}</span>
                       <ChevronDown size={14} className="text-muted" />
                     </button>
                     {pagesDropdownOpen && (
@@ -1025,7 +878,7 @@ export default function FanDashboard() {
                               setPagesDropdownOpen(false);
                               if (pagesListRef.current) pagesListRef.current.scrollTop = 0;
                             }}
-                            className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[14px] font-normal transition cursor-pointer ${plat === fpEffectivePlatform ? "text-primary bg-[#f5f5f7] hover:bg-[#ebebed]" : "text-muted hover:bg-[#f5f5f7]"}`}
+                            className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[14px] font-medium transition cursor-pointer ${plat === fpEffectivePlatform ? "text-primary bg-[#f5f5f7] hover:bg-[#ebebed]" : "text-muted hover:bg-[#f5f5f7]"}`}
                           >
                             <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: PLATFORMS[plat]?.color ?? "#8e8e93" }} />
                             <span className="leading-none">{plat}</span>
@@ -1044,37 +897,13 @@ export default function FanDashboard() {
                 onScroll={updateScrollbar}
               >
                 {filteredPages.length === 0 ? (
-                  <div className="h-full flex items-center justify-center text-center text-[13px] text-muted">
-                    {showStarredOnly
-                      ? `No starred ${fpEffectivePlatform} ${fpEntityPlural}`
-                      : `No ${fpEffectivePlatform} ${fpEntityPlural} tracked yet`}
-                  </div>
+                  <div className="h-full flex items-center justify-center text-center text-[13px] text-muted">No {fpEffectivePlatform} pages tracked yet</div>
                 ) : (() => {
                   const unit = MEMBER_PLATFORMS.has(fpEffectivePlatform) ? "Members" : "Followers";
                   const entityCount = `${filteredPages.length} ${filteredPages.length === 1 ? fpEntitySingular : fpEntityPlural}`;
                   return (
                     <div className="grid grid-cols-[1fr_auto_auto] gap-x-[var(--cgap)]">
-                      <div
-                        aria-hidden
-                        className="h-0 overflow-hidden invisible grid gap-x-[var(--cgap)]"
-                        style={{ gridColumn: "1 / -1", gridTemplateColumns: "subgrid" }}
-                      >
-                        <div />
-                        {(["Followers", "Last Post"] as const).map((label, ci) => (
-                          <div key={label} className="flex flex-col items-end">
-                            <span className="flex items-center gap-1 text-[11px] font-medium uppercase tracking-wider whitespace-nowrap">
-                              <span className="w-3 shrink-0" />
-                              {label}
-                            </span>
-                            {(ci === 0 ? [fpColSizers.followers] : fpColSizers.latest).map((v) => (
-                              <span key={v} className="text-[14px] font-semibold tabular-nums whitespace-nowrap">
-                                {v}
-                              </span>
-                            ))}
-                          </div>
-                        ))}
-                      </div>
-                      <div className="sticky top-0 z-10 bg-white grid items-center gap-x-[var(--cgap)] pb-0 leading-none -mx-2.5 px-2.5 -translate-y-px" style={{ gridColumn: "1 / -1", gridTemplateColumns: "subgrid" }}>
+                      <div className="sticky top-0 z-10 bg-white grid items-center gap-x-[var(--cgap)] pb-0 leading-none -mx-2.5 px-2.5" style={{ gridColumn: "1 / -1", gridTemplateColumns: "subgrid" }}>
                         {(["name", "followers", "latest"] as const).map((col, ci) => {
                           const labels = [entityCount, unit, "Last Post"];
                           const active = pagesSort.key === col;
@@ -1088,7 +917,7 @@ export default function FanDashboard() {
                             <button
                               key={col}
                               onClick={() => setPagesSort((s) => s.key === col ? { key: col, dir: s.dir === "asc" ? "desc" : "asc" } : { key: col, dir: col === "name" ? "asc" : "desc" })}
-                              className={`flex items-center gap-1 text-[11px] font-medium uppercase tracking-wider whitespace-nowrap transition-colors cursor-pointer ${active ? "text-primary" : "text-muted hover:text-primary"} ${ci > 0 ? "justify-end" : ""}`}
+                              className={`flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider whitespace-nowrap transition-colors cursor-pointer ${active ? "text-primary" : "text-muted hover:text-primary"} ${ci > 0 ? "justify-end" : ""}`}
                             >
                               {ci > 0 && arrowSlot}
                               <span>{labels[ci]}</span>
@@ -1107,11 +936,11 @@ export default function FanDashboard() {
                             style={{ gridColumn: "1 / -1", gridTemplateColumns: "subgrid" }}
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
-                              <span className="text-[14px] font-normal text-primary truncate leading-none pb-[4px] -mb-[4px]">{p.name}</span>
+                              <span className="text-[14px] font-medium text-primary truncate leading-none pb-[4px] -mb-[4px]">{p.name}</span>
                               {p.managed && <Star size={12} className="shrink-0 text-[#FFCC00] fill-[#FFCC00]" />}
                             </div>
                             <span className="text-right text-[14px] font-semibold tabular-nums text-primary leading-none">{fmtFull(p.followers)}</span>
-                            <span className="text-right text-[14px] font-semibold tabular-nums text-primary whitespace-nowrap leading-none">{p.latest ? fmtPageDate(p.latest) : "\u2014"}</span>
+                            <span className="text-right text-[14px] font-semibold text-primary whitespace-nowrap leading-none">{p.latest ? fmtPageDate(p.latest) : "\u2014"}</span>
                           </Tag>
                         );
                       })}
@@ -1142,8 +971,8 @@ export default function FanDashboard() {
             {/* Fastest Movers — split into top gainers / biggest drops */}
             <div className="col-span-12 lg:col-span-3 flex flex-col gap-[var(--pad)]">
               {[
-                { title: "Top Gains", icon: ArrowUpRight, list: artists.slice().filter((a) => a.totals.delta > 0).sort((a, b) => b.totals.delta - a.totals.delta).slice(0, 3), kind: "gains" },
-                { title: "Top Drops", icon: ArrowDownRight, list: artists.slice().filter((a) => a.totals.delta < 0).sort((a, b) => a.totals.delta - b.totals.delta).slice(0, 3), kind: "drops" },
+                { title: "Top Gainers", icon: ArrowUpRight, list: artists.slice().filter((a) => a.totals.delta > 0).sort((a, b) => b.totals.delta - a.totals.delta).slice(0, 3), kind: "gains" },
+                { title: "Biggest Drops", icon: ArrowDownRight, list: artists.slice().filter((a) => a.totals.delta < 0).sort((a, b) => a.totals.delta - b.totals.delta).slice(0, 3), kind: "drops" },
               ].map((grp) => {
                 const Icon = grp.icon;
                 return (
@@ -1153,14 +982,14 @@ export default function FanDashboard() {
                       <h2 className="text-[14px] font-semibold text-primary whitespace-nowrap leading-none">{grp.title}</h2>
                     </div>
                     {grp.list.length > 0 && (
-                      <div className="flex items-center justify-between shrink-0 pb-[var(--vsm)] text-[11px] font-medium uppercase tracking-wider text-muted leading-none">
+                      <div className="flex items-center justify-between shrink-0 pb-[var(--vsm)] text-[11px] font-semibold uppercase tracking-wider text-muted leading-none">
                         <span>Artist</span>
                         <span>Last Month</span>
                       </div>
                     )}
                     <div className="flex flex-col gap-[var(--pad)]">
                       {grp.list.length === 0 ? (
-                        <div className="text-center text-[13px] text-muted py-4">No {grp.kind} last month</div>
+                        <div className="text-center text-[13px] text-muted py-4">No {grp.kind} in range</div>
                       ) : grp.list.map((a) => (
                           <div key={a.slug} className="w-full flex items-center gap-3">
                             <div className="w-9 h-9 rounded-full overflow-hidden shrink-0 bg-[#f0f0f3] flex items-center justify-center font-bold text-xs text-primary">
@@ -1175,7 +1004,7 @@ export default function FanDashboard() {
                                 }}
                               />
                             </div>
-                            <span className="flex-1 text-[14px] font-normal text-primary truncate">{a.name}</span>
+                            <span className="flex-1 text-[14px] font-medium text-primary truncate">{a.name}</span>
                             <DeltaPill value={a.totals.delta} />
                           </div>
                         ))}
@@ -1186,14 +1015,14 @@ export default function FanDashboard() {
             </div>
           </div>
 
-          {/* Lower row: Fan Community Growth + Velocity */}
+          {/* Lower row: Fan Network Growth + Growth Velocity */}
           <div ref={chartRowRef} className="grid grid-cols-12 gap-[var(--pad)] items-stretch lg:h-[var(--first-row-h,480px)]">
             {/* Growth chart */}
             <div className={`col-span-12 lg:col-span-8 ${CARD} flex flex-col overflow-hidden min-h-[480px]`}>
               <div className="px-[var(--pad)] pt-[var(--pad)] pb-[var(--vlg)] shrink-0 relative">
                 <div className="flex items-center gap-2.5">
                   <TrendingUp size={20} className="text-primary shrink-0" strokeWidth={2.25} />
-                  <h2 className="text-[14px] font-semibold text-primary whitespace-nowrap leading-none">Fan Community Growth</h2>
+                  <h2 className="text-[14px] font-semibold text-primary whitespace-nowrap leading-none">Fan Network Growth</h2>
                 </div>
                 <div className="absolute top-[var(--pad)] right-[var(--pad)] flex items-center gap-[var(--vsm)]">
                   <div className="flex items-center gap-1 bg-[#f5f5f7] p-1 rounded-full shrink-0">
@@ -1207,7 +1036,7 @@ export default function FanDashboard() {
                       <button
                         key={opt.key}
                         onClick={() => setYearRange(opt.key)}
-                        className={`text-[12px] font-medium px-3 py-1 rounded-full transition-all cursor-pointer ${
+                        className={`text-[12px] font-semibold px-3 py-1 rounded-full transition-all cursor-pointer ${
                           yearRange === opt.key
                             ? "bg-white text-primary"
                             : "text-muted hover:text-primary"
@@ -1230,29 +1059,18 @@ export default function FanDashboard() {
                     </button>
                     {platDropdownOpen && (
                       <div className="absolute right-0 top-full mt-2 z-20 bg-white rounded-[var(--rad)] p-1.5 min-w-[200px]" style={{ boxShadow: "0 0 0 0.5px rgba(0,0,0,0.04), 0 1px 2px rgba(0,0,0,0.04), 0 8px 24px -6px rgba(0,0,0,0.12), 0 24px 56px -16px rgba(0,0,0,0.16)" }}>
-                        {chartPlats.map((p) => {
+                        {orderedPlats.map((p) => {
                           const off = hiddenPlats.has(p);
-                          const solo = !off && chartPlats.every((x) => x === p || hiddenPlats.has(x));
                           return (
-                            <div key={p} className="group relative">
-                              <button
-                                onClick={() => togglePlat(p)}
-                                className={`w-full flex items-center gap-2.5 pl-2.5 pr-14 py-2 rounded-xl text-[14px] font-normal transition cursor-pointer ${off ? "text-muted hover:bg-[#f5f5f7]" : "text-primary hover:bg-[#f5f5f7]"}`}
-                                title={off ? `Show ${p}` : `Hide ${p}`}
-                              >
-                                <span className="w-2.5 h-2.5 rounded-full shrink-0 transition-colors" style={{ background: off ? "#d2d2d7" : PLATFORMS[p].color }} />
-                                <span className="leading-none flex-1 text-left whitespace-nowrap">{p}</span>
-                              </button>
-                              {chartPlats.length > 1 && (
-                                <button
-                                  onClick={() => soloPlat(p)}
-                                  className="absolute right-1.5 top-1/2 -translate-y-1/2 px-2 py-1 rounded-lg text-[12px] font-medium leading-none text-muted hover:text-primary hover:bg-[#ebebed] transition cursor-pointer opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
-                                  title={solo ? "Show all platforms" : `Show only ${p}`}
-                                >
-                                  {solo ? "All" : "Only"}
-                                </button>
-                              )}
-                            </div>
+                            <button
+                              key={p}
+                              onClick={() => togglePlat(p)}
+                              className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[14px] font-medium transition cursor-pointer ${off ? "text-muted hover:bg-[#f5f5f7]" : "text-primary hover:bg-[#f5f5f7]"}`}
+                              title={off ? `Show ${p}` : `Hide ${p}`}
+                            >
+                              <span className="w-2.5 h-2.5 rounded-full shrink-0 transition-colors" style={{ background: off ? "#d2d2d7" : PLATFORMS[p].color }} />
+                              <span className="leading-none flex-1 text-left">{p}</span>
+                            </button>
                           );
                         })}
                       </div>
@@ -1263,26 +1081,26 @@ export default function FanDashboard() {
                   {rangeStats && (
                     <div className="flex items-start flex-wrap gap-x-[var(--cgap)] gap-y-3 min-w-0">
                       <div>
-                        <div className="text-[11px] font-medium uppercase tracking-wider text-muted leading-none mb-[var(--vsm)]">{monthLabel(history[0].date)}</div>
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-muted leading-none mb-[var(--vsm)]">{monthLabel(history[0].date)}</div>
                         <div className="text-[14px] font-semibold tabular-nums text-primary leading-none">{fmtFull(rangeStats.startTotal)}</div>
                       </div>
                       <div className="flex items-center self-stretch -mx-[22px]" aria-hidden="true">
                         <ArrowRight size={16} strokeWidth={2.75} className="text-primary shrink-0" />
                       </div>
                       <div>
-                        <div className="text-[11px] font-medium uppercase tracking-wider text-muted leading-none mb-[var(--vsm)]">{monthLabel(history[history.length - 1].date)}</div>
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-muted leading-none mb-[var(--vsm)]">{monthLabel(history[history.length - 1].date)}</div>
                         <div className="text-[14px] font-semibold tabular-nums text-primary leading-none">{fmtFull(rangeStats.endTotal)}</div>
                       </div>
                       <div>
-                        <div className="text-[11px] font-medium uppercase tracking-wider text-muted leading-none mb-[var(--vsm)]">Net Growth</div>
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-muted leading-none mb-[var(--vsm)]">Net Growth</div>
                         <div className="flex items-center gap-[var(--vsm)] h-[14px]">
-                          <span className="text-[14px] font-semibold tabular-nums text-primary leading-none">{rangeStats.pct >= 0 ? "+" : ""}{fmtPct(rangeStats.pct)}%</span>
                           <DeltaPill value={rangeStats.net} />
+                          <span className="text-[14px] font-semibold tabular-nums text-primary leading-none">{rangeStats.pct >= 0 ? "+" : ""}{(() => { const p = rangeStats.pct; const abs = Math.abs(p); if (abs >= 100) return Math.round(p).toString(); if (abs >= 1) return p.toFixed(1).replace(/\.0$/, ""); if (p === 0) return "0"; for (let d = 1; d <= 6; d++) { const s = abs.toFixed(d); if (/[1-9]/.test(s.split(".")[1] ?? "")) return p.toFixed(d); } return p.toFixed(2); })()}%</span>
                         </div>
                       </div>
                       {rangeStats.bestGain > 0 && (
                         <div>
-                          <div className="text-[11px] font-medium uppercase tracking-wider text-muted leading-none mb-[var(--vsm)]">Best Month</div>
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-muted leading-none mb-[var(--vsm)]">Best Month</div>
                           <div className="flex items-center gap-[var(--vsm)] h-[14px]">
                             <span className="text-[14px] font-semibold tabular-nums text-primary whitespace-nowrap leading-none">{monthLabel(rangeStats.bestMonth)}</span>
                             <DeltaPill value={rangeStats.bestGain} />
@@ -1311,24 +1129,24 @@ export default function FanDashboard() {
                         tickMargin={19}
                         height={36}
                         padding={{ left: 0, right: 0 }}
-                        tick={{ fill: "#86868b", fontSize: 11, fontWeight: 500 }}
+                        tick={{ fill: "#86868b", fontSize: 11, fontWeight: 600 }}
                       />
                       <YAxis
                         tickFormatter={fmt}
                         axisLine={false}
                         tickLine={false}
-                        width={growthAxisWidth}
-                        tickMargin={10}
+                        width={55}
+                        tickMargin={16}
                         ticks={yScale.ticks}
                         domain={[0, yScale.max]}
-                        tick={{ fill: "#86868b", fontSize: 11, fontWeight: 500 }}
+                        tick={{ fill: "#86868b", fontSize: 11, fontWeight: 600 }}
                       />
                       <Tooltip
                         content={<ChartTooltip />}
                         cursor={{ stroke: "#d2d2d7", strokeDasharray: "3 3" }}
                         wrapperStyle={{ transition: "none" }}
                       />
-                      {chartPlats.map((p) => {
+                      {orderedPlats.map((p) => {
                         if (hiddenPlats.has(p)) return null;
                         return (
                           <Line
@@ -1351,19 +1169,19 @@ export default function FanDashboard() {
               </div>
             </div>
 
-            {/* Velocity */}
+            {/* Growth Velocity */}
             <div className={`col-span-12 lg:col-span-4 ${CARD} p-[var(--pad)] flex flex-col overflow-hidden min-h-[480px]`}>
               <div className="flex items-center gap-2.5 shrink-0 mb-[var(--vlg)]">
                 <Gauge size={20} className="text-primary shrink-0" strokeWidth={2.25} />
-                <h2 className="text-[14px] font-semibold text-primary whitespace-nowrap leading-none">Velocity</h2>
+                <h2 className="text-[14px] font-semibold text-primary whitespace-nowrap leading-none">Growth Velocity</h2>
               </div>
               {velocityData.length > 0 && (
                 <div
                   className="shrink-0 mb-[var(--vlg)] grid gap-x-[var(--cgap)] gap-y-[var(--vsm)]"
                   style={{ gridTemplateColumns: "max-content max-content", justifyContent: "start" }}
                 >
-                  <div className="text-[11px] font-medium uppercase tracking-wider text-muted leading-none">Latest Month</div>
-                  <div className="text-[11px] font-medium uppercase tracking-wider text-muted leading-none">Positive Months</div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-muted leading-none">Latest Month</div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-muted leading-none">Positive Months</div>
                   <div className="flex items-center h-[14px]"><DeltaPill value={velocityData[velocityData.length - 1].net} /></div>
                   <div className="flex items-center h-[14px] text-[14px] font-semibold tabular-nums text-primary leading-none">
                     {velocityData.filter((d) => d.net > 0).length}<span>/{velocityData.length}</span>
@@ -1381,40 +1199,25 @@ export default function FanDashboard() {
                       tickMargin={19}
                       height={36}
                       padding={{ left: 22, right: 8 }}
-                      tick={{ fill: "#86868b", fontSize: 11, fontWeight: 500 }}
+                      tick={{ fill: "#86868b", fontSize: 11, fontWeight: 600 }}
                     />
                     <YAxis
-                      tickFormatter={fmt} axisLine={false} tickLine={false} width={velocityAxisWidth} tickMargin={10}
-                      ticks={velocityScale.ticks}
-                      domain={[velocityScale.min, velocityScale.max]}
-                      tick={{ fill: "#86868b", fontSize: 11, fontWeight: 500 }}
+                      tickFormatter={fmt} axisLine={false} tickLine={false} width={55} tickMargin={16}
+                      tick={{ fill: "#86868b", fontSize: 11, fontWeight: 600 }}
                     />
                     <Tooltip
-                      content={({ active, payload, label }) => {
-                        if (!active || !payload?.length) return null;
-                        const point = payload[0].payload;
-                        const deltas = point?.deltas ?? [];
-                        const signed = (v: number) => `${v > 0 ? "+" : ""}${fmtFull(v)}`;
-                        return (
-                          <div className="bg-white rounded-[var(--rad)] p-3.5 min-w-[184px]" style={{ boxShadow: "0 0 0 0.5px rgba(0,0,0,0.04), 0 1px 2px rgba(0,0,0,0.04), 0 8px 24px -6px rgba(0,0,0,0.12), 0 24px 56px -16px rgba(0,0,0,0.16)" }}>
-                            <div className="text-[11px] font-medium uppercase tracking-wider text-muted mb-3">{monthLabel(label)}</div>
-                            <div className="flex flex-col gap-2">
-                              {deltas.map((d: any) => (
-                                <div key={d.name} className="flex items-center gap-2.5">
-                                  <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: d.fill }} />
-                                  <span className="text-[14px] font-normal text-primary flex-1 whitespace-nowrap">{d.name}</span>
-                                  <span className="text-[14px] font-semibold tabular-nums text-primary ml-6">{signed(d.delta)}</span>
-                                </div>
-                              ))}
-                              <div className={`flex items-center gap-2.5 ${deltas.length ? "pt-2 mt-0.5" : ""}`}>
-                                <span className="w-2.5 h-2.5 shrink-0" />
-                                <span className="text-[14px] font-semibold text-primary flex-1">Net Change</span>
-                                <span className="text-[14px] font-bold tabular-nums text-primary ml-6">{signed(point?.net ?? 0)}</span>
-                              </div>
+                      content={({ active, payload, label }) =>
+                        active && payload?.length ? (
+                          <div className="bg-white rounded-[var(--rad)] p-3.5" style={{ boxShadow: "0 0 0 0.5px rgba(0,0,0,0.04), 0 1px 2px rgba(0,0,0,0.04), 0 8px 24px -6px rgba(0,0,0,0.12), 0 24px 56px -16px rgba(0,0,0,0.16)" }}>
+                            <div className="text-[11px] font-semibold uppercase tracking-wider text-muted mb-2">{monthLabel(label)}</div>
+                            <div className="flex items-center gap-2.5">
+                              <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: payload[0].value >= 0 ? "#248a3d" : "#d70015" }} />
+                              <span className="text-[14px] font-medium text-primary flex-1">Net change</span>
+                              <span className="text-[14px] font-semibold tabular-nums text-primary ml-6">{payload[0].value >= 0 ? "+" : ""}{fmtFull(payload[0].value)}</span>
                             </div>
                           </div>
-                        );
-                      }}
+                        ) : null
+                      }
                       cursor={{ fill: "#f5f5f7" }}
                       wrapperStyle={{ transition: "none" }}
                     />
@@ -1435,3 +1238,4 @@ export default function FanDashboard() {
     </div>
   );
 }
+

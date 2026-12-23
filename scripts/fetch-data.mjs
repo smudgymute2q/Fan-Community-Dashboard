@@ -23,9 +23,7 @@ const SHEET_ID =
 const SHEET_TABS = {
   "opium": { network: "Opium (Fan Community)", pages: "Opium (Fan Pages)" },
   "playboi-carti": { network: "Playboi Carti (Fan Community)", pages: "Playboi Carti (Fan Pages)" },
-  "pz": { network: "Pz' (Fan Community)", pages: "Pz' (Fan Pages)" },
   "ken-carson": { network: "Ken Carson (Fan Community)", pages: "Ken Carson (Fan Pages)" },
-  "nettspend": { network: "Nettspend (Fan Community)", pages: "Nettspend (Fan Pages)" },
   "destroy-lonely": { network: "Destroy Lonely (Fan Community)", pages: "Destroy Lonely (Fan Pages)" },
   "hxg": { network: "HXG (Fan Community)", pages: "HXG (Fan Pages)" },
   "pierre-bourne": { network: "Pi'erre Bourne (Fan Community)", pages: "Pi'erre Bourne (Fan Pages)" },
@@ -150,29 +148,19 @@ function parseNetworkTab(rows) {
   }
   const sortedDates = Array.from(dateMap.keys()).sort();
   const history = sortedDates.map((date) => ({ date, ...dateMap.get(date) }));
-  // Growth is the size of the network (mirrors src/FanDashboard.tsx): a
-  // platform added this month counts its full value as growth and one no
-  // longer tracked counts as a loss, so the total delta is this month's total
-  // minus last month's.
   const platforms = {};
-  let totalDelta = 0;
   if (history.length > 0) {
     const latest = history[history.length - 1];
     const prev = history.length >= 2 ? history[history.length - 2] : null;
     for (const [key, val] of Object.entries(latest)) {
       if (key === "date") continue;
-      platforms[key] = { value: val, delta: prev ? val - (prev[key] || 0) : 0 };
+      const value = val;
+      const prevVal = prev && typeof prev[key] === "number" ? prev[key] : value;
+      platforms[key] = { value, delta: value - prevVal };
     }
-    // A platform that stopped being tracked this month keeps a 0-reach row
-    // with its loss, so the platform pills always add up to the total.
-    if (prev) {
-      for (const [key, val] of Object.entries(prev)) {
-        if (key !== "date" && !(key in latest)) platforms[key] = { value: 0, delta: -val };
-      }
-    }
-    totalDelta = Object.values(platforms).reduce((s, p) => s + p.delta, 0);
   }
   const totalValue = Object.values(platforms).reduce((s, p) => s + p.value, 0);
+  const totalDelta = Object.values(platforms).reduce((s, p) => s + p.delta, 0);
   return { history, platforms, totals: { value: totalValue, delta: totalDelta } };
 }
 
