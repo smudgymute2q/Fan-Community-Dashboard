@@ -1,15 +1,6 @@
 @import "tailwindcss";
 
-
 @theme {
-  /*
-   * Stacked (single-column) layout should appear past 150% zoom — specifically
-   * around 175%. The page viewport itself doesn't scroll, so at 175% zoom width
-   * = 2560 / 1.75 ≈ 1463px on the target 2560px-wide screen. Setting `lg` to
-   * 1463px keeps the desktop grid through ~174% and stacks at 175%.
-   */
-  --breakpoint-lg: 1463px;
-
   --color-primary: #0f172a;   /* primary text */
   --color-secondary: #475569; /* secondary text */
   --color-muted: #64748b;     /* muted / label text */
@@ -18,19 +9,4 @@
   --color-brand: #000dff;     /* brand accent */
   --color-line: #e2e8f0;      /* card / control borders */
   --color-divider: #f1f5f9;   /* internal dividers */
-}
-
-/*
- * Spacing scale. Fixed px (not viewport units) so spacing scales uniformly with
- * browser zoom, exactly like the fonts and the fixed-px elements — viewport
- * units (vw/vh) stay a constant physical size under zoom and drift out of
- * proportion above 100%. Layout responsiveness comes from the fractional grid
- * and the lg stacking breakpoint, not from shrinking these gaps.
- */
-:root {
-  --pad:  22px;  /* outer padding + inter-card gaps */
-  --cgap: 44px;  /* wide in-card column gaps */
-  --vsm:  11px;  /* small vertical rhythm */
-  --vlg:  33px;  /* large section spacing */
-  --rad:  18px;  /* card corner radius */
 }
