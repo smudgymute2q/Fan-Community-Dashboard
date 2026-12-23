@@ -1,12 +1,66 @@
 @import "tailwindcss";
 
+/*
+ * SF Pro Text — served locally from /public/fonts. Weights map to their
+ * natural OTFs: 400 → Regular · 500 → Medium · 600 → Semibold · 700 → Bold.
+ * `swap` so text paints immediately in the system fallback, then reflows once
+ * the OTF loads (axis-tick widths recompute on `fonts.ready`).
+ */
+@font-face {
+  font-family: "SF Pro Text";
+  src: url("/fonts/SF-Pro-Text-Regular.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SF Pro Text";
+  src: url("/fonts/SF-Pro-Text-Medium.otf") format("opentype");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SF Pro Text";
+  src: url("/fonts/SF-Pro-Text-Semibold.otf") format("opentype");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SF Pro Text";
+  src: url("/fonts/SF-Pro-Text-Bold.otf") format("opentype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 @theme {
+  /*
+   * Stacked (single-column) layout should appear past 150% zoom — specifically
+   * around 175%. The page viewport itself doesn't scroll, so at 175% zoom width
+   * = 2560 / 1.75 ≈ 1463px on the target 2560px-wide screen. Setting `lg` to
+   * 1463px keeps the desktop grid through ~174% and stacks at 175%.
+   */
+  --breakpoint-lg: 1463px;
+
   --color-primary: #0f172a;   /* primary text */
-  --color-secondary: #475569; /* secondary text */
   --color-muted: #64748b;     /* muted / label text */
   --color-pos: #059669;       /* positive delta */
   --color-neg: #f43f5e;       /* negative delta */
-  --color-brand: #000dff;     /* brand accent */
-  --color-line: #e2e8f0;      /* card / control borders */
-  --color-divider: #f1f5f9;   /* internal dividers */
+}
+
+/*
+ * Spacing scale. Fixed px (not viewport units) so spacing scales uniformly with
+ * browser zoom, exactly like the fonts and the fixed-px elements — viewport
+ * units (vw/vh) stay a constant physical size under zoom and drift out of
+ * proportion above 100%. Layout responsiveness comes from the fractional grid
+ * and the lg stacking breakpoint, not from shrinking these gaps.
+ */
+:root {
+  --pad:  22px;  /* outer padding + inter-card gaps */
+  --cgap: 44px;  /* wide in-card column gaps */
+  --vsm:  11px;  /* small vertical rhythm */
+  --vlg:  33px;  /* large section spacing */
+  --rad:  18px;  /* card corner radius */
 }
